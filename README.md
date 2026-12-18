@@ -27,7 +27,7 @@ and then starts the live dashboard while new "production" runs keep streaming in
 | **Span store** | SQLite in WAL mode: `runs`, `spans`, `detections`, `labels`, `test_cases`, `regression_reports`, `analyses`. | `afr/storage/` |
 | **Collector + API** | FastAPI: `POST /v1/runs` ingest, query endpoints, background analysis and gate jobs, Server-Sent Events stream. OpenAPI docs at `/docs`. | `afr/server/app.py` |
 | **Live dashboard** | Dependency-free HTML/JS: live run feed, throughput chart, span waterfall with inspector and labelling, clickable failure map, detector ablations, release-gate report. | `afr/server/static/` |
-| **Failure detection** | 13 rule checks (tool loops, unknown tools, unhandled errors, truncation, format, skipped steps…), a pluggable judge (offline heuristic or Claude), embeddings (sentence-transformers or a TF-IDF/LSA fallback), UMAP + HDBSCAN clustering with c-TF-IDF cluster names. | `afr/detection/` |
+| **Failure detection** | 15 rule signals (tool loops, unknown tools, unhandled errors, truncation, format, skipped steps…), a pluggable judge (offline heuristic or Claude), embeddings (sentence-transformers or a TF-IDF/LSA fallback), UMAP + HDBSCAN clustering with c-TF-IDF cluster names. | `afr/detection/` |
 | **Regression testing** | Failed traces become test cases with assertions; cases replay on two versions with paired seeds; Wilson intervals, McNemar's test and a Newcombe CI on the difference decide PASS / WARN / BLOCK. | `afr/regression/` |
 | **Synthetic agent** | 120 deterministic tasks in 8 domains, a ReAct-style agent with 8 failure modes and 9 harmless quirks (recovered errors, polling, hedging…) so detection is not trivially easy. | `afr/agents/` |
 
