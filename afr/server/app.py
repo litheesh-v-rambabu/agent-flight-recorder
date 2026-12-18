@@ -18,6 +18,7 @@ from afr import __version__
 from afr.config import get_settings
 from afr.server.events import EventBus
 from afr.storage import Store
+from afr import service
 
 
 class SpanIn(BaseModel):
@@ -51,6 +52,18 @@ class RunIn(BaseModel):
     status: str = "ok"
     final_output: Any = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class LabelIn(BaseModel):
+    is_failure: bool
+    category: Optional[str] = None
+    note: Optional[str] = None
+
+
+class GateIn(BaseModel):
+    baseline: str
+    candidate: str
+    trials: int = Field(3, ge=1, le=10)
 
 
 class RunPayload(BaseModel):
@@ -164,6 +177,81 @@ def create_app(store: Store | None = None) -> FastAPI:
         for row in rows:
             row["t"] = lo + row["b"] * width
         return rows
+
+    # -- analysis & regression ----------------------------------------------------------
+    jobs: dict[str, dict[str, Any]] = {}
+
+    def _job(kind: str, fn) -> dict[str, Any]:
+        job = {"job_id": kind, "status": "running", "started_at": time.time()}
+        jobs[kind] = job
+
+        def work() -> None:
+            try:
+                job["result"] = fn()
+                job["status"] = "done"
+            except Exception as exc:  # noqa: BLE001
+                job["status"], job["error"] = "error", f"{type(exc).__name__}: {exc}"
+            bus.publish(kind, {"status": job["status"], "error": job.get("error")})
+
+        import threading
+
+        threading.Thread(target=work, daemon=True).start()
+        return {k: v for k, v in job.items() if k != "result"}
+
+    @app.post("/api/analyze", status_code=202, tags=["analysis"])
+    def run_analysis() -> dict[str, Any]:
+        if jobs.get("analysis", {}).get("status") == "running":
+            return {"job_id": "analysis", "status": "running"}
+        return _job("analysis", lambda: service.analyze(store)["meta"])
+
+    @app.get("/api/jobs/{job_id}", tags=["analysis"])
+    def job_status(job_id: str) -> dict[str, Any]:
+        job = jobs.get(job_id)
+        if not job:
+            raise HTTPException(404, "no such job")
+        return {k: v for k, v in job.items() if k != "result"}
+
+    @app.get("/api/analysis", tags=["analysis"])
+    def analysis() -> dict[str, Any]:
+        latest = store.latest_analysis()
+        if not latest:
+            return {"available": False}
+        points = store.query(
+            """SELECT d.run_id, d.x, d.y, d.cluster_id, d.cluster_label, d.is_failure, d.score,
+                      r.agent_version, r.task_id, l.is_failure AS label
+               FROM detections d JOIN runs r ON r.run_id = d.run_id LEFT JOIN labels l ON l.run_id = d.run_id""")
+        rule_counts = store.query(
+            """SELECT json_extract(j.value, '$.rule') rule, COUNT(*) n
+               FROM detections d, json_each(d.rule_hits) j GROUP BY rule ORDER BY n DESC""")
+        return {"available": True, **latest, "points": points, "rule_counts": rule_counts}
+
+    @app.post("/api/runs/{run_id}/label", tags=["analysis"])
+    def label_run(run_id: str, body: LabelIn) -> dict[str, Any]:
+        if not store.get_run(run_id):
+            raise HTTPException(404, "run not found")
+        store.save_labels([{"run_id": run_id, "is_failure": body.is_failure,
+                            "category": body.category or ("unknown" if body.is_failure else "ok"),
+                            "labeler": "human", "note": body.note}])
+        return {"ok": True}
+
+    @app.get("/api/regression/cases", tags=["regression"])
+    def regression_cases() -> list[dict[str, Any]]:
+        return store.query("SELECT * FROM test_cases ORDER BY category, case_id")
+
+    @app.get("/api/regression/reports", tags=["regression"])
+    def regression_reports(limit: int = 20) -> list[dict[str, Any]]:
+        rows = store.query("SELECT payload FROM regression_reports ORDER BY created_at DESC LIMIT ?", (limit,))
+        return [r["payload"] for r in rows]
+
+    @app.post("/api/regression/gate", status_code=202, tags=["regression"])
+    def run_gate(body: GateIn) -> dict[str, Any]:
+        if jobs.get("gate", {}).get("status") == "running":
+            return {"job_id": "gate", "status": "running"}
+        return _job("gate", lambda: service.gate(store, body.baseline, body.candidate, trials=body.trials)["verdict"])
+
+    @app.get("/api/versions", tags=["query"])
+    def versions() -> list[str]:
+        return store.versions()
 
     # -- live stream ------------------------------------------------------------------
     @app.get("/api/stream", tags=["live"])
