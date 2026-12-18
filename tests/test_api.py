@@ -44,3 +44,16 @@ def test_label_and_analysis_endpoints():
     assert store.query("SELECT labeler FROM labels")[0]["labeler"] == "human"
     assert client.get("/api/analysis").json() == {"available": False}
     assert client.get("/api/versions").json() == ["v1.0"]
+
+
+def test_dashboard_is_served():
+    from fastapi.testclient import TestClient
+
+    from afr.server.app import create_app
+    from afr.storage import Store
+
+    c = TestClient(create_app(Store(":memory:")))
+    r = c.get("/")
+    assert r.status_code == 200 and "AGENT FLIGHT RECORDER" in r.text
+    assert c.get("/static/app.js").status_code == 200
+    assert c.get("/static/styles.css").status_code == 200

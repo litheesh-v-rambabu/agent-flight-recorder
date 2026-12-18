@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Flight Recorder</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23ff7a1a'/><circle cx='16' cy='16' r='7' fill='none' stroke='%23111' stroke-width='3'/><circle cx='16' cy='16' r='2.5' fill='%23111'/></svg>">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo"><span class="ring"></span></span>
+    <div>
+      <div class="title">AGENT FLIGHT RECORDER</div>
+      <div class="subtitle">black-box tracing · failure analysis · release gating</div>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="live">Live</button>
+    <button class="tab" data-tab="runs">Runs</button>
+    <button class="tab" data-tab="failures">Failures</button>
+    <button class="tab" data-tab="regression">Regression</button>
+  </nav>
+  <div class="status"><span id="live-dot" class="dot"></span><span id="live-text">connecting…</span></div>
+</header>
+
+<main>
+  <!-- LIVE -->
+  <section id="tab-live" class="panel active">
+    <div class="kpis" id="kpis"></div>
+    <div class="grid two">
+      <div class="card">
+        <div class="card-h"><h3>Run throughput &amp; detected failures</h3><span class="muted" id="ts-note"></span></div>
+        <canvas id="ts-chart" height="220"></canvas>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Live feed</h3><span class="pill" id="feed-rate">0 runs/min</span></div>
+        <div id="feed" class="feed"></div>
+      </div>
+    </div>
+    <div class="grid two">
+      <div class="card">
+        <div class="card-h"><h3>Agent versions</h3><span class="muted">detected failure rate</span></div>
+        <div id="versions"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Tool health</h3><span class="muted">calls · error rate · mean latency</span></div>
+        <div id="tools"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RUNS -->
+  <section id="tab-runs" class="panel">
+    <div class="toolbar">
+      <input id="run-search" placeholder="filter by task, run id, answer…">
+      <select id="run-version"><option value="">all versions</option></select>
+      <select id="run-flag"><option value="">all runs</option><option value="1">flagged</option><option value="0">clean</option></select>
+      <span class="muted" id="run-count"></span>
+    </div>
+    <div class="grid runs-layout">
+      <div class="card table-card"><table class="runs"><thead><tr>
+        <th>run</th><th>task</th><th>version</th><th>spans</th><th>tokens</th><th>time</th><th>risk</th></tr></thead>
+        <tbody id="runs-body"></tbody></table></div>
+      <div class="card" id="run-detail"><div class="empty">Select a run to replay its flight data.</div></div>
+    </div>
+  </section>
+
+  <!-- FAILURES -->
+  <section id="tab-failures" class="panel">
+    <div class="toolbar">
+      <button id="btn-analyze" class="btn primary">Re-run analysis</button>
+      <span class="muted" id="analysis-meta"></span>
+    </div>
+    <div class="grid two">
+      <div class="card">
+        <div class="card-h"><h3>Failure map</h3><span class="muted">UMAP of trace embeddings · colour = HDBSCAN cluster · ● flagged</span></div>
+        <canvas id="map" height="420"></canvas>
+        <div class="legend" id="map-legend"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Detector quality</h3><span class="muted" id="eval-note"></span></div>
+        <div id="eval"></div>
+      </div>
+    </div>
+    <div class="grid two">
+      <div class="card"><div class="card-h"><h3>Failure clusters</h3></div><div id="clusters" class="clusters"></div></div>
+      <div class="card"><div class="card-h"><h3>Rule hits</h3><span class="muted">how often each check fired</span></div><div id="rules"></div></div>
+    </div>
+  </section>
+
+  <!-- REGRESSION -->
+  <section id="tab-regression" class="panel">
+    <div class="toolbar">
+      <label>baseline <select id="gate-base"></select></label>
+      <label>candidate <select id="gate-cand"></select></label>
+      <label>trials <input id="gate-trials" type="number" min="1" max="10" value="3"></label>
+      <button id="btn-gate" class="btn primary">Run release gate</button>
+      <span class="muted" id="gate-status"></span>
+    </div>
+    <div id="gate-report"></div>
+    <div class="grid two">
+      <div class="card"><div class="card-h"><h3>Gate history</h3></div><div id="gate-history"></div></div>
+      <div class="card"><div class="card-h"><h3>Regression suite</h3><span class="muted" id="case-count"></span></div><div id="cases" class="cases"></div></div>
+    </div>
+  </section>
+</main>
+<div id="toast" class="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
