@@ -8,7 +8,7 @@ into a regression suite, and blocks a release when a new agent version gets meas
 
 ```bash
 pip install -e ".[dev]"      # add ,ml for sentence-transformers + UMAP + HDBSCAN
-afr demo                     # ~1 minute, no API keys, then opens http://127.0.0.1:8000
+afr demo                     # about 1 minute, no API keys, then opens http://127.0.0.1:8000
 ```
 
 `afr demo` records 720 runs of a simulated tool-using agent across 120 tasks and three agent
