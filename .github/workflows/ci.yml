@@ -1,0 +1,42 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[dev]"
+      - run: pytest
+
+  release-gate:
+    # Replays the regression suite on the released and candidate agent versions.
+    # The job fails when the candidate's pass rate drops by more than 7 points.
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      BASELINE: v1.0
+      CANDIDATE: v1.1        # change to v1.2-rc to watch the gate block a release
+      AFR_DB: data/ci.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e .
+      - name: Record baseline traffic and mine failures
+        run: |
+          afr simulate --versions "$BASELINE:2,$CANDIDATE:1" --reset
+          afr analyze
+      - name: Release gate
+        run: afr gate --baseline "$BASELINE" --candidate "$CANDIDATE" --markdown gate.md --json gate.json
+      - name: Publish report
+        if: always()
+        run: cat gate.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: release-gate-report, path: "gate.*" }
