@@ -30,3 +30,9 @@ def test_paired_diff_interval_contains_diff():
     assert d == pytest.approx(0.10)
     assert lo < d < hi
     assert lo > 0  # clear improvement
+
+
+def test_paired_diff_matches_newcombe_example():
+    # Newcombe (1998b), example with a=36, b=12, c=2, d=0: difference 0.2, 95% CI 0.0569 to 0.3404
+    d, lo, hi = paired_diff_interval(36, 2, 12, 0)
+    assert (round(d, 4), round(lo, 4), round(hi, 4)) == (0.2, 0.0569, 0.3404)
