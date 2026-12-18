@@ -31,7 +31,14 @@ FAILURE_MODES = [
     "format_violation",      # ignored the requested output format
     "skipped_tool",          # answered from "memory" without calling the needed tool
 ]
-BENIGN_QUIRKS = ["tool_error_recovered", "hedged_answer", "slow_tool", "verbose_answer"]
+# Benign behaviours that *look* suspicious. They give the detectors realistic false-positive pressure.
+BENIGN_QUIRKS = ["tool_error_recovered", "hedged_answer", "slow_tool", "verbose_answer",
+                 "polling",             # legitimately re-polls a tool until a job finishes
+                 "legit_no_result",     # the data really is empty; "nothing found" is the right answer
+                 "paraphrased_answer",  # reformats numbers / converts units, so facts look ungrounded
+                 "cache_hit_skip",      # reuses a cached result instead of calling a planned tool
+                 "long_context"]        # large retrieved context, but the answer is fine
+DATA_QUIRKS = {"legit_no_result"}
 
 
 @dataclass(frozen=True)
@@ -50,19 +57,22 @@ VERSIONS: dict[str, AgentVersion] = {
         "v1.0", "claude-sonnet-5-5",
         {"tool_error_unhandled": .050, "infinite_loop": .035, "hallucinated_tool": .030, "wrong_answer": .060,
          "premature_stop": .030, "context_overflow": .015, "format_violation": .030, "skipped_tool": .040},
-        {"tool_error_recovered": .10, "hedged_answer": .08, "slow_tool": .06, "verbose_answer": .10},
+        {"tool_error_recovered": .10, "hedged_answer": .08, "slow_tool": .06, "verbose_answer": .10,
+         "polling": .04, "legit_no_result": .04, "paraphrased_answer": .07, "cache_hit_skip": .03, "long_context": .03},
         description="Baseline ReAct agent."),
     "v1.1": AgentVersion(
         "v1.1", "claude-opus-5-5",
         {"tool_error_unhandled": .025, "infinite_loop": .015, "hallucinated_tool": .010, "wrong_answer": .040,
          "premature_stop": .020, "context_overflow": .010, "format_violation": .015, "skipped_tool": .020},
-        {"tool_error_recovered": .14, "hedged_answer": .06, "slow_tool": .05, "verbose_answer": .08},
+        {"tool_error_recovered": .14, "hedged_answer": .06, "slow_tool": .05, "verbose_answer": .08,
+         "polling": .05, "legit_no_result": .04, "paraphrased_answer": .08, "cache_hit_skip": .04, "long_context": .04},
         latency_scale=1.1, description="Stronger model, retry-on-error, tighter tool schemas."),
     "v1.2-rc": AgentVersion(
         "v1.2-rc", "claude-opus-5-5",
         {"tool_error_unhandled": .030, "infinite_loop": .070, "hallucinated_tool": .045, "wrong_answer": .075,
          "premature_stop": .020, "context_overflow": .020, "format_violation": .040, "skipped_tool": .060},
-        {"tool_error_recovered": .12, "hedged_answer": .06, "slow_tool": .07, "verbose_answer": .12},
+        {"tool_error_recovered": .12, "hedged_answer": .06, "slow_tool": .07, "verbose_answer": .12,
+         "polling": .05, "legit_no_result": .04, "paraphrased_answer": .09, "cache_hit_skip": .04, "long_context": .05},
         latency_scale=0.9,
         description="Release candidate: new 'concise' system prompt and parallel tool calls (regresses)."),
 }
@@ -126,13 +136,20 @@ class SimulatedAgent:
 
     # -- execution ---------------------------------------------------------------------
     def run(self, task: Task, seed: int = 0, start_time: float | None = None,
-            run_id: str | None = None, extra_metadata: dict[str, Any] | None = None) -> RunOutcome:
+            run_id: str | None = None, extra_metadata: dict[str, Any] | None = None,
+            allow_data_quirks: bool = True) -> RunOutcome:
         v = self.version
         clock = VirtualClock(start_time)
         rec = self.recorder_factory(clock)
         r = random.Random(_seed("run", task.task_id, seed, v.name))
         mode = self._sample_failure(task, seed)
         quirks = self._sample_quirks(task, seed)
+        if not allow_data_quirks or mode is not None:
+            quirks = [q for q in quirks if q not in DATA_QUIRKS]
+        if "legit_no_result" in quirks and task.domain not in ("flights", "research", "database"):
+            quirks.remove("legit_no_result")
+        no_result = "legit_no_result" in quirks
+        expected = self._no_result_answer(task) if no_result else task.expected
         lat = lambda lo, hi: clock.advance(r.uniform(lo, hi) * v.latency_scale)  # noqa: E731
 
         def llm(name: str, prompt: Any, output: Any, p_tok: tuple[int, int], c_tok: tuple[int, int],
@@ -159,7 +176,7 @@ class SimulatedAgent:
         meta = {"seed": seed, "domain": task.domain, "difficulty": round(task.difficulty, 3),
                 "simulated": True, "ground_truth_failure": mode, "quirks": quirks, **(extra_metadata or {})}
         with rec.run(task_id=task.task_id, agent_version=v.name, task_input=task.prompt,
-                     expected_output=task.expected, run_id=run_id, **meta) as run:
+                     expected_output=expected, run_id=run_id, **meta) as run:
             with rec.span("agent", kind="agent", input={"task": task.prompt}) as root:
                 root.set_attr(model=v.model, max_steps=v.max_steps)
                 plan = "Plan: " + " -> ".join(task.tools) + " -> answer"
@@ -170,6 +187,9 @@ class SimulatedAgent:
                 error_step = r.randrange(len(steps)) if mode == "tool_error_unhandled" else -1
                 recover_step = r.randrange(len(steps)) if "tool_error_recovered" in quirks else -1
                 skip_step = r.randrange(len(steps)) if mode == "skipped_tool" else -1
+                if "cache_hit_skip" in quirks and len(steps) > 1 and skip_step < 0:
+                    skip_step = 0  # e.g. coordinates already cached from an earlier turn
+                    facts["cache"] = steps[0].result
                 n_calls = 0
                 for i, step in enumerate(steps):
                     if i == skip_step:
@@ -190,24 +210,35 @@ class SimulatedAgent:
                             (600, 1500), (10, 40), latency=(0.2, 0.6))
                         clock.advance(r.uniform(0.5, 2.0))
                     slow = "slow_tool" in quirks and i == 0
-                    tool(step.tool, step.args, step.result, latency=(4.0, 9.0) if slow else (0.05, 0.6))
-                    facts[step.tool] = step.result
+                    if "polling" in quirks and i == len(steps) - 1:
+                        for _ in range(r.randint(2, 3)):
+                            tool(step.tool, step.args, {"status": "pending", "retry_after_s": 2})
+                            clock.advance(2.0)
+                            n_calls += 1
+                    result = step.result
+                    if no_result and i == len(steps) - 1:
+                        result = self._empty_result(step.result)
+                    tool(step.tool, step.args, result, latency=(4.0, 9.0) if slow else (0.05, 0.6))
+                    facts[step.tool] = result
                     n_calls += 1
                     if mode == "infinite_loop" and i == len(steps) - 1:
-                        loops = r.randint(5, v.max_steps)
+                        varied = r.random() < 0.4  # rephrases the same call, so args are never identical
+                        loops = r.randint(3, 5) if varied else r.randint(5, v.max_steps)
                         for k in range(loops):
+                            args = {**step.args, "attempt": k + 2} if varied else step.args
                             llm(f"select_tool:{step.tool}", {"history_len": i + k + 1, "note": "re-checking result"},
-                                {"tool_use": step.tool, "args": step.args}, (2000 + 600 * k, 3000 + 900 * k),
+                                {"tool_use": step.tool, "args": args}, (2000 + 600 * k, 3000 + 900 * k),
                                 (20, 60), stop_reason="tool_use", latency=(0.3, 1.0))
-                            tool(step.tool, step.args, step.result)
+                            tool(step.tool, args, step.result)
                             n_calls += 1
                         if n_calls >= v.max_steps:
                             root.fail(f"MaxStepsExceeded: agent used {n_calls} tool calls (limit {v.max_steps})")
 
-                final = self._final_answer(task, mode, quirks, r)
+                final = expected if no_result else self._final_answer(task, mode, quirks, r)
                 if root.status == "error":
                     final = ""
-                p_tok = (190_000, 205_000) if mode == "context_overflow" else (900, 2600)
+                p_tok = (190_000, 205_000) if mode == "context_overflow" else (
+                    (152_000, 175_000) if "long_context" in quirks else (900, 2600))
                 stop = "max_tokens" if mode == "context_overflow" else "end_turn"
                 if root.status != "error":
                     llm("answer", {"facts": facts, "format": task.answer_format}, final, p_tok,
@@ -223,6 +254,8 @@ class SimulatedAgent:
             ans = self._corrupt(task, r)
             if mode == "hallucinated_tool" and r.random() < 0.5:
                 ans = task.expected  # recovered after the bad call, answer happens to be right
+        elif mode == "premature_stop" and r.random() < 0.4:
+            ans = "Here is what I have so far: " + task.expected[: len(task.expected) // 2].rstrip() + " ..."
         elif mode == "premature_stop":
             ans = r.choice([
                 "I'm sorry, I wasn't able to complete this request.",
@@ -239,14 +272,50 @@ class SimulatedAgent:
             else:
                 if "hedged_answer" in quirks:
                     ans = "I believe " + ans[0].lower() + ans[1:]
+                if "paraphrased_answer" in quirks:
+                    ans = self._paraphrase(task, ans, r)
                 if "verbose_answer" in quirks:
                     ans = ans + " I double-checked this against the tool output, and everything is consistent."
         return ans
 
     @staticmethod
+    def _no_result_answer(task: Task) -> str:
+        return {"flights": "I couldn't find any flights on that route and date.",
+                "research": "I could not find a reliable source for that.",
+                "database": '{"orders": 0, "note": "no matching customer"}'}.get(task.domain, task.expected)
+
+    @staticmethod
+    def _empty_result(result: Any) -> Any:
+        if isinstance(result, dict):
+            return {k: ([] if isinstance(v, list) else ("" if isinstance(v, str) else None)) for k, v in result.items()}
+        return None
+
+    @staticmethod
+    def _paraphrase(task: Task, ans: str, r: random.Random) -> str:
+        """Correct but reworded: unit conversion, rounding, or thousands separators."""
+        if task.domain == "weather":
+            temp = int(task.key_facts[0])
+            return ans.replace("°F", f"°F (about {round((temp - 32) * 5 / 9)}°C)")
+        for fact in task.key_facts:
+            try:
+                num = float(fact)
+            except ValueError:
+                continue
+            if num >= 1000:
+                return ans.replace(fact, f"{num:,.0f}", 1)
+            if "." in fact:
+                return ans.replace(fact, f"{num:.1f}", 1) + " (rounded)"
+        return "To summarize: " + ans
+
+    @staticmethod
     def _corrupt(task: Task, r: random.Random) -> str:
         """Change one key fact the way a model typically gets it wrong (off-by, swapped entity)."""
         ans = task.expected
+        if task.domain == "flights" and r.random() < 0.6:
+            # Picks the wrong offer: every fact is "grounded" in the tool output, but it isn't the cheapest.
+            offers = task.steps[0].result["offers"]
+            wrong = offers[1]
+            return f"Cheapest is {wrong['airline']} {wrong['flight']} at ${wrong['price']}."
         fact = r.choice(task.key_facts)
         try:
             num = float(fact)
