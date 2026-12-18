@@ -1,0 +1,14 @@
+services:
+  flight-recorder:
+    build:
+      context: .
+      args:
+        # set to "[ml]" for sentence-transformers + umap + hdbscan (much larger image)
+        EXTRAS: ""
+    ports: ["8000:8000"]
+    volumes: ["afr-data:/data"]
+    environment:
+      AFR_JUDGE: ${AFR_JUDGE:-auto}          # "anthropic" uses Claude as the judge when a key is set
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+volumes:
+  afr-data:
