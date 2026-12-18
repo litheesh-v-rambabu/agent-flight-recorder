@@ -23,6 +23,15 @@ def test_unhandled_vs_recovered_error():
     assert names(run_rules(ok)) == {"tool_error_recovered"}
 
 
+def test_polling_is_not_a_loop():
+    poll = tv(spans=[span("run_tests", inp={"r": 1}, out={"status": "pending"}),
+                     span("run_tests", inp={"r": 1}, out={"status": "pending"}),
+                     span("run_tests", inp={"r": 1}, out={"failed": 2})])
+    hits = run_rules(poll)
+    assert names(hits) == {"tool_loop"} or names(hits) == {"repeated_polling"}
+    assert max(h.severity for h in hits) < 0.5
+
+
 def test_loop_and_unknown_tool():
     loop = tv(spans=[span("search", inp={"q": 1}) for _ in range(6)])
     assert "tool_loop" in names(run_rules(loop))

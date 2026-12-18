@@ -56,13 +56,25 @@ def unknown_tool(t: TraceView) -> list[RuleHit]:
 
 @rule
 def repeated_tool_call(t: TraceView) -> list[RuleHit]:
-    counts = Counter((s["name"], as_text(s.get("input"))) for s in t.tool_spans)
+    """Identical calls are only a loop if they make no progress (identical outputs too).
+    Re-polling a job until its status changes is normal behaviour."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for s in t.tool_spans:
+        groups.setdefault((s["name"], as_text(s.get("input"))), []).append(as_text(s.get("output")))
     hits = []
-    for (name, _), n in counts.items():
-        if n >= 5:
-            hits.append(RuleHit("tool_loop", 0.95, f"{name} called {n}x with identical args"))
-        elif n >= 3:
-            hits.append(RuleHit("tool_loop", 0.7, f"{name} called {n}x with identical args"))
+    for (name, _), outputs in groups.items():
+        n = len(outputs)
+        if n < 3:
+            continue
+        stuck = Counter(outputs).most_common(1)[0][1]
+        if stuck >= 5:
+            hits.append(RuleHit("tool_loop", 0.95, f"{name} called {n}x with identical args and results"))
+        elif stuck >= 3:
+            hits.append(RuleHit("tool_loop", 0.7, f"{name} called {n}x with identical args and results"))
+        else:
+            hits.append(RuleHit("repeated_polling", 0.2, f"{name} re-polled {n}x while its result changed"))
+    if len(t.tool_spans) >= 8:
+        hits.append(RuleHit("many_tool_calls", 0.35, f"{len(t.tool_spans)} tool calls for one task"))
     return hits
 
 
@@ -90,7 +102,7 @@ def truncated(t: TraceView) -> list[RuleHit]:
         if (s.get("attributes") or {}).get("stop_reason") == "max_tokens":
             hits.append(RuleHit("truncated_output", 0.85, f"{s['name']} stopped at max_tokens"))
         if (s.get("prompt_tokens") or 0) > 150_000:
-            hits.append(RuleHit("context_blowup", 0.5, f"{s['name']} prompt had {s['prompt_tokens']:,} tokens"))
+            hits.append(RuleHit("context_blowup", 0.3, f"{s['name']} prompt had {s['prompt_tokens']:,} tokens"))
     return hits
 
 
