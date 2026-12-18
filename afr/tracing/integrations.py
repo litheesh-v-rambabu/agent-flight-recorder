@@ -12,10 +12,20 @@ from afr.tracing.recorder import Recorder, current_run
 
 
 def instrument_anthropic(client: Any, recorder: Recorder) -> Any:
-    messages = client.messages
+    """Instrument ``client.messages.create`` and, when present, ``client.beta.messages.create``."""
+    targets = [client.messages]
+    beta = getattr(client, "beta", None)
+    if beta is not None and getattr(beta, "messages", None) is not None:
+        targets.append(beta.messages)
+    for messages in targets:
+        _wrap(messages, recorder)
+    return client
+
+
+def _wrap(messages: Any, recorder: Recorder) -> None:
     original = messages.create
     if getattr(original, "_afr_wrapped", False):
-        return client
+        return
 
     @functools.wraps(original)
     def create(*args: Any, **kwargs: Any) -> Any:
@@ -33,6 +43,8 @@ def instrument_anthropic(client: Any, recorder: Recorder) -> Any:
             for block in getattr(response, "content", []) or []:
                 if getattr(block, "type", None) == "text":
                     blocks.append({"type": "text", "text": block.text})
+                elif getattr(block, "type", None) == "thinking" and getattr(block, "thinking", ""):
+                    blocks.append({"type": "thinking", "summary": block.thinking})
                 elif getattr(block, "type", None) == "tool_use":
                     blocks.append({"type": "tool_use", "name": block.name, "input": block.input})
             span.set_output(blocks)
@@ -43,4 +55,3 @@ def instrument_anthropic(client: Any, recorder: Recorder) -> Any:
 
     create._afr_wrapped = True  # type: ignore[attr-defined]
     messages.create = create
-    return client
