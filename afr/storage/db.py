@@ -95,9 +95,12 @@ class Store:
             "status", "final_output", "expected_output", "total_tokens", "total_cost_usd", "n_spans", "metadata",
         ]
         values = [_dumps(run.get(c)) if c in _JSON_COLUMNS else run.get(c) for c in cols]
-        if values[cols.index("agent_name")] is None:
-            values[cols.index("agent_name")] = "agent"
-        updates = ", ".join(f"{c}=COALESCE(excluded.{c}, runs.{c})" for c in cols[1:])
+        for col, default in (("agent_name", "agent"), ("status", "running"), ("metadata", "{}"),
+                             ("total_tokens", 0), ("total_cost_usd", 0.0), ("n_spans", 0)):
+            if values[cols.index(col)] is None:
+                values[cols.index(col)] = default
+        explicit = {c for c in cols if run.get(c) is not None}
+        updates = ", ".join(f"{c}=excluded.{c}" for c in cols[1:] if c in explicit) or "run_id=run_id"
         with self.tx() as conn:
             conn.execute(
                 f"INSERT INTO runs ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))}) "
