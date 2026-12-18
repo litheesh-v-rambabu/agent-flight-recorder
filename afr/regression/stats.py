@@ -80,12 +80,8 @@ def paired_diff_interval(n11: int, n10: int, n01: int, n00: int, confidence: flo
         phi = 0.0
     else:
         num = a * d - b * c
-        if num > n / 2:
-            num -= n / 2
-        elif num < 0:
-            num = num
-        else:
-            num = 0.0
+        if num > 0:
+            num = max(num - n / 2, 0.0)  # continuity correction applies to positive association only
         phi = num / denom
     dl = math.sqrt(max(0.0, (p2 - l2) ** 2 - 2 * phi * (p2 - l2) * (u1 - p1) + (u1 - p1) ** 2))
     du = math.sqrt(max(0.0, (u2 - p2) ** 2 - 2 * phi * (u2 - p2) * (p1 - l1) + (p1 - l1) ** 2))
