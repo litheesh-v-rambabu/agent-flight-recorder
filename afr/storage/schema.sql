@@ -84,3 +84,10 @@ CREATE TABLE IF NOT EXISTS regression_reports (
     verdict      TEXT NOT NULL,
     payload      TEXT NOT NULL
 );
+
+-- Summary of each detection pass (clusters, evaluation, configuration).
+CREATE TABLE IF NOT EXISTS analyses (
+    analysis_id  TEXT PRIMARY KEY,
+    created_at   REAL NOT NULL,
+    payload      TEXT NOT NULL
+);

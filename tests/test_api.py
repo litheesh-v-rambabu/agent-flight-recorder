@@ -32,3 +32,15 @@ def test_ingest_and_query():
 def test_health():
     client = TestClient(create_app(Store()))
     assert client.get("/api/health").json()["ok"] is True
+
+
+def test_label_and_analysis_endpoints():
+    store = Store()
+    client = TestClient(create_app(store))
+    p = _payload()
+    client.post("/v1/runs", json=p)
+    rid = p["run"]["run_id"]
+    assert client.post(f"/api/runs/{rid}/label", json={"is_failure": True, "category": "wrong_answer"}).json()["ok"]
+    assert store.query("SELECT labeler FROM labels")[0]["labeler"] == "human"
+    assert client.get("/api/analysis").json() == {"available": False}
+    assert client.get("/api/versions").json() == ["v1.0"]
