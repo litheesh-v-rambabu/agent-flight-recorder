@@ -192,11 +192,23 @@ class Store:
                 (report_id, baseline, candidate, created_at, verdict, _dumps(payload)),
             )
 
+    def save_analysis(self, analysis_id: str, created_at: float, payload: dict[str, Any]) -> None:
+        with self.tx() as conn:
+            conn.execute("INSERT OR REPLACE INTO analyses VALUES (?,?,?)", (analysis_id, created_at, _dumps(payload)))
+
+    def latest_analysis(self) -> dict[str, Any] | None:
+        rows = self.query("SELECT * FROM analyses ORDER BY created_at DESC LIMIT 1")
+        return rows[0]["payload"] if rows else None
+
+    def latest_report(self) -> dict[str, Any] | None:
+        rows = self.query("SELECT payload FROM regression_reports ORDER BY created_at DESC LIMIT 1")
+        return rows[0]["payload"] if rows else None
+
     def versions(self) -> list[str]:
         return [r["agent_version"] for r in self.query(
             "SELECT agent_version, MIN(started_at) t FROM runs GROUP BY agent_version ORDER BY t")]
 
     def reset(self) -> None:
         with self.tx() as conn:
-            for table in ("regression_reports", "test_cases", "labels", "detections", "spans", "runs"):
+            for table in ("analyses", "regression_reports", "test_cases", "labels", "detections", "spans", "runs"):
                 conn.execute(f"DELETE FROM {table}")
